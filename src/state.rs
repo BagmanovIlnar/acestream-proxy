@@ -211,12 +211,19 @@ impl App {
                 let delay = env_secs("ACESTREAM_SEED_DELAY_SECS", 10);
                 let pause = env_secs("ACESTREAM_SEED_PAUSE_SECS", 1800);
                 let mut todo: Vec<u32> = (0..20).collect();
+                // отвечал ли движок в этом витке: при первом старте (docker/host)
+                // движок часто поднимается позже прокси — пока он ни разу не ответил,
+                // витки повторяем раз в минуту вместо паузы в полчаса
+                let mut engine_up = false;
                 for _ in 0..6 {
                     if todo.is_empty() || app.reseed.load(Ordering::Relaxed) {
                         break;
                     }
                     let token = match app.engine.api_token().await {
-                        Ok(t) => t,
+                        Ok(t) => {
+                            engine_up = true;
+                            t
+                        }
                         Err(e) => {
                             tracing::warn!("seed: token failed: {e}");
                             break;
@@ -267,13 +274,21 @@ impl App {
                     tracing::info!("seed: reseed requested, rerun");
                     continue;
                 }
-                if !todo.is_empty() {
-                    tracing::warn!("seed: pages not fetched, next sweep retries: {todo:?}");
-                }
-                tracing::info!(
-                    "playlist: sweep done, {} channels, next sweep in {pause}s",
-                    app.playlist.snapshot().len()
-                );
+                let pause = if engine_up {
+                    if !todo.is_empty() {
+                        tracing::warn!("seed: pages not fetched, next sweep retries: {todo:?}");
+                    }
+                    tracing::info!(
+                        "playlist: sweep done, {} channels, next sweep in {pause}s",
+                        app.playlist.snapshot().len()
+                    );
+                    pause
+                } else {
+                    // движок не поднялся: опрашиваем раз в минуту, пока не ответит
+                    let retry = pause.min(60);
+                    tracing::warn!("seed: engine unreachable, retrying in {retry}s");
+                    retry
+                };
                 // пауза между витками; rebuild прерывает её немедленно (секундными тиками)
                 for _ in 0..pause {
                     if app.reseed.swap(false, Ordering::Relaxed) {
