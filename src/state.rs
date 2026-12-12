@@ -211,19 +211,16 @@ impl App {
                 let delay = env_secs("ACESTREAM_SEED_DELAY_SECS", 10);
                 let pause = env_secs("ACESTREAM_SEED_PAUSE_SECS", 1800);
                 let mut todo: Vec<u32> = (0..20).collect();
-                // отвечал ли движок в этом витке: при первом старте (docker/host)
-                // движок часто поднимается позже прокси — пока он ни разу не ответил,
-                // витки повторяем раз в минуту вместо паузы в полчаса
+                // отдал ли поиск хоть что-то в этом витке: при первом старте (docker/host)
+                // движок поднимается позже прокси — http уже отвечает (токен есть), а поиск
+                // пуст, пока он не в сети; такие витки повторяем раз в минуту вместо паузы в полчаса
                 let mut engine_up = false;
                 for _ in 0..6 {
                     if todo.is_empty() || app.reseed.load(Ordering::Relaxed) {
                         break;
                     }
                     let token = match app.engine.api_token().await {
-                        Ok(t) => {
-                            engine_up = true;
-                            t
-                        }
+                        Ok(t) => t,
                         Err(e) => {
                             tracing::warn!("seed: token failed: {e}");
                             break;
@@ -249,9 +246,18 @@ impl App {
                                 Err(e) => tracing::warn!("seed page {page} failed: {e}"),
                             }
                         }
+                        let n = got
+                            .as_ref()
+                            .map(crate::playlist::search_results_len)
+                            .unwrap_or(0);
+                        engine_up |= n > 0;
+                        // первая страница пуста/не получена — движок ещё не готов
+                        // (первый старт): бросаем виток, короткая пауза ниже
+                        if page == 0 && n == 0 {
+                            break;
+                        }
                         match got {
                             Some(raw) => {
-                                let n = crate::playlist::search_results_len(&raw);
                                 app.playlist
                                     .merge(crate::playlist::channels_from_search(&raw));
                                 if n == 0 {
@@ -284,9 +290,9 @@ impl App {
                     );
                     pause
                 } else {
-                    // движок не поднялся: опрашиваем раз в минуту, пока не ответит
-                    let retry = pause.min(60);
-                    tracing::warn!("seed: engine unreachable, retrying in {retry}s");
+                    // движок не готов (не отвечает или поиск пуст): короткая пауза, пока не оживёт
+                    let retry = pause.min(env_secs("ACESTREAM_SEED_RETRY_SECS", 60));
+                    tracing::warn!("seed: engine not ready, retrying in {retry}s");
                     retry
                 };
                 // пауза между витками; rebuild прерывает её немедленно (секундными тиками)
@@ -617,6 +623,64 @@ mod tests {
             )
             .await,
             "double rebuild must still recollect the catalog"
+        );
+    }
+
+    /// Первый старт: движок уже отвечает по http (токен есть), но поиск пуст, пока
+    /// он не поднимется — плейлист собирается сам (короткий retry), без rebuild.
+    #[tokio::test]
+    async fn sweeper_retries_until_engine_is_ready() {
+        std::env::set_var("ACESTREAM_SEED_DELAY_SECS", "0");
+        std::env::set_var("ACESTREAM_SEED_PAUSE_SECS", "1800"); // как в проде
+        std::env::set_var("ACESTREAM_SEED_RETRY_SECS", "1");
+        let fetches = Arc::new(AtomicUsize::new(0));
+        // первый поиск — движок ещё не в сети (пусто), дальше каталог на p0
+        let f = fetches.clone();
+        let mock = axum::Router::new()
+            .route(
+                "/server/api",
+                axum::routing::get(|| async { axum::Json(serde_json::json!({"token": "t"})) }),
+            )
+            .route(
+                "/search",
+                axum::routing::get(
+                    move |q: axum::extract::Query<std::collections::HashMap<String, String>>| {
+                        let not_ready = f.fetch_add(1, AtomicOrd::Relaxed) == 0;
+                        let no: u32 = q.get("page").and_then(|p| p.parse().ok()).unwrap_or(0);
+                        async move {
+                            axum::Json(
+                                if !not_ready && no == 0 {
+                                    page(PAGE_SIZE as usize, 0)
+                                } else {
+                                    serde_json::json!({"result": {"results": []}})
+                                },
+                            )
+                        }
+                    },
+                ),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+
+        let tmp = std::env::temp_dir().join(format!("ace-sweeper-retry-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp); // без кэша — как первый запуск
+        let cfg = crate::Config {
+            engine_url: format!("http://{addr}"),
+            port: 0,
+            playlist_ttl_secs: 3600,
+            idle_secs: 30,
+            stale_secs: 60,
+            transcode_limit: 2,
+            tmp_dir: tmp.to_string_lossy().into_owned(),
+            public_url: None,
+        };
+        let app = Arc::new(App::new(cfg));
+
+        app.kick_seed(false);
+        assert!(
+            wait_for(|| app.playlist.snapshot().len() == PAGE_SIZE as usize, 10).await,
+            "empty search must not park the sweeper for the whole pause"
         );
     }
 }
