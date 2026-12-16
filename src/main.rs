@@ -12,6 +12,7 @@ use state::{janitor, App};
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tower_http::cors::CorsLayer;
+use tower_http::services::ServeDir;
 use tracing_subscriber::EnvFilter;
 use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
@@ -131,10 +132,6 @@ async fn main() {
     }
 
     let router = Router::new()
-        .route(
-            "/",
-            get(|| async { axum::response::Redirect::temporary("/swagger-ui") }),
-        )
         .nest("/api", api::router())
         .route("/stream/{id}", get(play::ts))
         .route("/stream/{id}/index.m3u8", get(play::hls_index))
@@ -144,6 +141,8 @@ async fn main() {
         .route("/api/playlist.m3u", get(play::playlist_m3u))
         .route("/playlist.m3u", get(play::playlist_m3u)) // legacy alias
         .with_state(Arc::clone(&app))
+        // веб-интерфейс (public/): всё с одного порта, same-origin
+        .fallback_service(ServeDir::new("public"))
         .merge(SwaggerUi::new("/swagger-ui").url("/api/openapi.json", ApiDoc::openapi()))
         .layer(CorsLayer::permissive());
 
@@ -151,7 +150,7 @@ async fn main() {
         .await
         .expect("bind failed");
     tracing::info!(
-        "acestream-proxy {ver}: http://0.0.0.0:{port} | engine: {engine} | swagger: http://localhost:{port}/swagger-ui",
+        "acestream-proxy {ver}: http://0.0.0.0:{port} | engine: {engine} | ui: http://localhost:{port}/ | swagger: http://localhost:{port}/swagger-ui",
         ver = env!("CARGO_PKG_VERSION"),
         engine = app.engine.base
     );

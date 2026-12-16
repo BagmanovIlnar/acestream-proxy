@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ace Stream Proxy</title>
+<link rel="stylesheet" href="css/shell.css">
+</head>
+<body>
+<app-header></app-header>
+<nav><div class="tabs">
+  <button data-tab="channels-tab" class="active">Каналы <span class="n" id="n-channels">0</span></button>
+  <button data-tab="streams-tab">Трансляции <span class="n" id="n-streams">0</span></button>
+  <button data-tab="clients-tab">Клиенты <span class="n" id="n-clients">0</span></button>
+</div></nav>
+<main>
+  <channels-tab></channels-tab>
+  <streams-tab hidden></streams-tab>
+  <clients-tab hidden></clients-tab>
+</main>
+<player-overlay></player-overlay>
+<script src="js/vendor/hls.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
