@@ -39,6 +39,8 @@ pub struct ClientInfo {
 pub struct StreamInfo {
     pub id: String,
     pub content: String,
+    /// Название канала из каталога/плейлиста (нет — показывайте content)
+    pub name: Option<String>,
     pub uptime_secs: u64,
     pub clients: Vec<ClientInfo>,
     /// Filled after first probe (ffprobe)
@@ -156,7 +158,7 @@ fn extract_search_items(v: &serde_json::Value) -> Vec<SearchItem> {
     .collect()
 }
 
-fn stream_info(s: &Stream) -> StreamInfo {
+fn stream_info(app: &App, s: &Stream) -> StreamInfo {
     let now = Instant::now();
     let clients = s
         .clients
@@ -179,6 +181,7 @@ fn stream_info(s: &Stream) -> StreamInfo {
     StreamInfo {
         id: s.id.clone(),
         content: truncate(&s.content, 200),
+        name: app.playlist.by_id(&s.id).map(|c| c.name),
         uptime_secs: now.duration_since(s.created).as_secs(),
         clients,
         video,
@@ -225,13 +228,13 @@ pub async fn start_stream(
     if req.name.is_some() {
         app.playlist.track(&s.content, req.name.as_deref());
     }
-    Ok(Json(stream_info(&s)))
+    Ok(Json(stream_info(&app, &s)))
 }
 
 #[utoipa::path(get, path = "/api/streams", responses((status = 200, body = [StreamInfo])))]
 pub async fn list_streams(State(app): State<Arc<App>>) -> Json<Vec<StreamInfo>> {
     let streams = app.streams.read().unwrap();
-    Json(streams.values().map(|s| stream_info(s)).collect())
+    Json(streams.values().map(|s| stream_info(&app, s)).collect())
 }
 
 #[utoipa::path(
@@ -244,7 +247,7 @@ pub async fn get_stream(
     Path(id): Path<String>,
 ) -> Result<Json<StreamInfo>, ApiError> {
     match app.find(&id) {
-        Some(s) => Ok(Json(stream_info(&s))),
+        Some(s) => Ok(Json(stream_info(&app, &s))),
         None => Err(e(StatusCode::NOT_FOUND, "stream not found")),
     }
 }
@@ -397,6 +400,8 @@ pub async fn search(
         .await
         .map_err(|m| e(StatusCode::BAD_GATEWAY, m))?;
     let items = extract_search_items(&raw);
+    // названия найденного — в плейлист, чтобы /api/streams отдавал name для запущенных из поиска
+    app.playlist.merge(crate::playlist::channels_from_search(&raw));
     Ok(Json(SearchResult { items, raw }))
 }
 

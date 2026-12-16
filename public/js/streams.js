@@ -7,7 +7,8 @@ customElements.define('streams-tab', class extends HTMLElement {
       .stream { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; margin-bottom: 12px; transition: border-color .15s; }
       .stream:hover { border-color: #3a3a3a; }
       .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-      .content { font-weight: 600; margin-right: auto; word-break: break-all; }
+      .content { font-weight: 600; margin-right: auto; word-break: break-all; color: var(--text); text-decoration: none; }
+      .content:hover { color: var(--accent); }
       .kv { color: var(--dim); font-size: 12.5px; display: inline-flex; gap: 5px; align-items: center; }
       .kv b { color: var(--text); }
       .watchers { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
@@ -24,7 +25,7 @@ customElements.define('streams-tab', class extends HTMLElement {
     root.querySelector('#empty').hidden = streams.length > 0;
     root.querySelector('#list').innerHTML = streams.map(s => `<div class="stream">
       <div class="row">
-        <span class="content">${esc(s.content)}</span>
+        <a class="content" href="?watch=${esc(s.id)}" data-play="${esc(s.id)}" data-name="${esc(s.name || s.content)}">${esc(s.name || s.content)}</a>
         ${s.video ? `<span class="codec">${esc(s.video)}</span>` : ''}
         <span class="kv">uptime <b>${fmtDur(s.uptime_secs)}</b></span>
         <span class="kv">зрители <b>${s.clients.length}</b></span>
@@ -34,6 +35,12 @@ customElements.define('streams-tab', class extends HTMLElement {
         `<div class="watcher"><b>${esc(c.ip)}</b><span class="badge ${esc(c.kind)}">${esc(c.kind)}</span><span>${fmtDur(c.watching_secs)}</span><span style="margin-left:auto">${esc(c.user_agent)}</span></div>`
       ).join('')}</div>` : ''}
     </div>`).join('');
+    // обычный клик — без перезагрузки страницы (ctrl/средняя кнопка — новая вкладка, как у любой ссылки)
+    root.querySelectorAll('[data-play]').forEach(a => a.onclick = e => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
+      e.preventDefault();
+      window.dispatchEvent(new CustomEvent('play', { detail: { id: a.dataset.play, title: a.dataset.name } }));
+    });
     root.querySelectorAll('[data-kill]').forEach(b => b.onclick = async () => {
       await api('/api/streams/' + b.dataset.kill, { method: 'DELETE' }).catch(() => {});
     });

@@ -1,4 +1,4 @@
-import { api, BASE } from './api.js';
+import { api, BASE, state } from './api.js';
 import { common } from './styles.js';
 
 // ponytail: плеер на hls.js (вендор-файл js/vendor/hls.min.js, без сборки). Самодельный
@@ -40,8 +40,8 @@ customElements.define('player-overlay', class extends HTMLElement {
       // Chrome/Firefox врут в canPlayType и ломаются на нативном HLS — падаем на hls.js
       if (this.native && this.id) { this.native = false; this.setStatus('нативный HLS не поддерживается → транскод'); this.startMSE(this.id, this.enc); }
     });
-    $('#close').onclick = () => this.close();
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') this.close(); });
+    $('#close').onclick = () => this.closeRoute();
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') this.closeRoute(); });
     $('#audio').onchange = e => {
       this.audioIdx = +e.target.value;
       if (!this.id) return;
@@ -50,7 +50,30 @@ customElements.define('player-overlay', class extends HTMLElement {
       this.setStatus('дорожка ' + (this.at + 1) + '…');
       this.startMSE(this.id, this.enc);
     };
-    window.addEventListener('play', e => this.play(e.detail.id, e.detail.title));
+    // History API: открытие — pushState с ?watch=<id> — адрес меняется, его можно скопировать и открыть напрямую,
+    // назад/вперёд и «✕» держат адрес и плеер в согласии
+    const watched = () => new URLSearchParams(location.search).get('watch');
+    window.addEventListener('play', e => {
+      const u = new URL(location.href); u.searchParams.set('watch', e.detail.id);
+      history.pushState({ watch: e.detail.id }, '', u);
+      this.play(e.detail.id, e.detail.title);
+    });
+    window.addEventListener('popstate', () => {
+      const id = watched();
+      if (id) { if (id !== this.id) this.play(id); } else this.close();
+    });
+    // название прямой ссылки — из каталога, когда тот догрузится (первый опрос идёт сразу при старте)
+    window.addEventListener('channels', e => {
+      const c = this.id && e.detail.find(c => c.id === this.id);
+      if (c) this.$('#title').textContent = c.name;
+    });
+    if (watched()) this.play(watched());
+  }
+
+  // «✕»/Esc: запись истории создали мы → назад (= закрыть); прямая ссылка записи не имеет → replaceState
+  closeRoute() {
+    if (history.state?.watch) history.back();
+    else { const u = new URL(location.href); u.searchParams.delete('watch'); history.replaceState({}, '', u); this.close(); }
   }
 
   setStatus(msg, err) { const el = this.$('#status'); el.textContent = msg; el.className = 'status' + (err ? ' err' : ''); }
@@ -112,7 +135,7 @@ customElements.define('player-overlay', class extends HTMLElement {
 
   async play(id, title) {
     this.$('#overlay').classList.add('open');
-    this.$('#title').textContent = title;
+    this.$('#title').textContent = title || state.channels.find(c => c.id === id)?.name || id;
     this.$('#audio').hidden = true;
     this.setStatus('запуск сессии…');
     this.video.removeAttribute('src'); this.video.load();
