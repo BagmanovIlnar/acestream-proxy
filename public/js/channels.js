@@ -9,13 +9,13 @@ customElements.define('channels-tab', class extends HTMLElement {
       .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
       .card {
         display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer;
-        background: linear-gradient(180deg, #16203a, var(--panel));
+        background: var(--panel);
         border: 1px solid var(--border); border-radius: var(--radius);
-        transition: border-color .15s, transform .15s, box-shadow .15s;
+        transition: background .15s, border-color .15s;
       }
-      .card:hover { border-color: var(--accent); transform: translateY(-2px); box-shadow: 0 10px 28px rgba(110, 168, 255, .16); }
+      .card:hover { background: var(--panel2); border-color: #3a3a3a; }
       .logo {
-        width: 44px; height: 44px; border-radius: 10px; background: var(--panel2);
+        width: 44px; height: 44px; border-radius: 10px; background: var(--bg);
         border: 1px solid var(--border);
         display: flex; align-items: center; justify-content: center; flex: none;
         color: var(--accent); font-weight: 700; font-size: 17px; overflow: hidden;
@@ -28,6 +28,7 @@ customElements.define('channels-tab', class extends HTMLElement {
       #custom { flex: 2 1 260px; }
       #netq { flex: 1 1 200px; }
       .nethead { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; color: var(--dim); font-size: 12.5px; }
+      .nethead[hidden] { display: none; } /* display:flex перебивает hidden — строка «Публичные трансляции» показывалась всегда */
       .nethead b { color: var(--text); }
     </style>
     <div class="toolbar">

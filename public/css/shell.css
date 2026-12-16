@@ -1,47 +1,29 @@
+/* вид — единый с hls_dl (тёмная тема, сайдбар с меню); компоненты берут переменные через var() из shadow DOM, тема в одном месте */
 :root {
-  --bg: #070b14; --panel: #121a2b; --panel2: #0d1422; --border: #22304d;
-  --text: #dfe7f5; --dim: #8b99b8; --accent: #6ea8ff; --accent2: #a78bfa;
-  --ok: #34d399; --bad: #f87171; --warn: #fbbf24; --radius: 14px;
+  --bg: #121212; --panel: #181818; --panel2: #1e1e1e; --border: #2a2a2a;
+  --text: #eee; --dim: #888; --accent: #7b6cff; --accent2: #8d7fff;
+  --ok: #3fb950; --bad: #ff7b72; --warn: #d29922; --radius: 10px;
 }
 * { box-sizing: border-box; }
 html { color-scheme: dark; }
 html, body { margin: 0; }
-body {
-  background:
-    radial-gradient(1100px 700px at 75% -10%, rgba(110, 168, 255, .13), transparent 60%),
-    radial-gradient(900px 620px at -10% 100%, rgba(167, 139, 250, .11), transparent 60%),
-    var(--bg);
-  background-attachment: fixed;
-  color: var(--text); min-height: 100vh;
-  font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  -webkit-font-smoothing: antialiased;
-}
-::selection { background: rgba(110, 168, 255, .35); }
-::-webkit-scrollbar { width: 10px; height: 10px; }
-::-webkit-scrollbar-thumb { background: #22304d; border-radius: 999px; border: 2px solid var(--bg); }
-::-webkit-scrollbar-thumb:hover { background: #31456e; }
-::-webkit-scrollbar-track { background: transparent; }
+body { background: var(--bg); color: var(--text); font: 14px/1.5 system-ui, sans-serif; }
 
-nav { padding: 16px 20px 0; }
-nav .tabs {
-  display: flex; flex-wrap: wrap; gap: 4px; width: max-content; max-width: 100%;
-  margin: 0 auto; padding: 4px;
-  background: rgba(18, 26, 43, .8); border: 1px solid var(--border); border-radius: 999px;
-  backdrop-filter: blur(8px);
+/* каркас: сайдбар слева (бренд, меню, внизу — состояние движка), справа — контент */
+.app { display: flex; min-height: 100vh; }
+aside {
+  width: 210px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border);
+  padding: 16px 10px; display: flex; flex-direction: column; gap: 4px;
 }
+.brand { font-weight: 600; padding: 0 10px 12px; color: var(--accent); }
+nav, nav .tabs { display: contents; } /* пункты меню — прямые элементы сайдбара */
 nav button {
-  appearance: none; border: 0; background: none; color: var(--dim); cursor: pointer;
-  font: inherit; font-weight: 600; padding: 8px 18px; border-radius: 999px;
-  display: inline-flex; align-items: center; gap: 8px;
-  transition: color .15s, background-color .15s;
+  appearance: none; display: block; width: 100%; text-align: left; border: 0; background: transparent; color: #ccc;
+  border-radius: 6px; padding: 9px 12px; font: inherit; cursor: pointer;
 }
-nav button:hover { color: var(--text); }
-nav button.active {
-  color: #fff;
-  background: linear-gradient(90deg, var(--accent), var(--accent2));
-  box-shadow: 0 4px 16px rgba(110, 168, 255, .35);
-}
-nav .n { font-size: 11px; line-height: 1; background: rgba(255, 255, 255, .09); padding: 3px 8px; border-radius: 999px; }
-nav button.active .n { background: rgba(255, 255, 255, .22); }
-main { padding: 24px 20px 56px; max-width: 1240px; margin: 0 auto; }
-@media (max-width: 640px) { main { padding: 16px 12px 40px; } nav { padding: 12px 12px 0; } }
+nav button:hover { background: #222; }
+nav button.active { background: var(--accent); color: #fff; }
+nav .n { font-size: 11px; line-height: 1; background: #2a2a2a; color: #aaa; padding: 3px 8px; border-radius: 999px; }
+nav button.active .n { background: rgba(255, 255, 255, .22); color: #fff; }
+app-header { margin-top: auto; } /* состояние движка — внизу сайдбара */
+main { flex: 1; min-width: 0; padding: 20px 24px; }
