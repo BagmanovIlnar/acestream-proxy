@@ -1,4 +1,5 @@
 mod api;
+mod assets;
 mod engine;
 mod play;
 mod playlist;
@@ -145,6 +146,12 @@ async fn main() {
         .fallback_service(ServeDir::new("public"))
         .merge(SwaggerUi::new("/swagger-ui").url("/api/openapi.json", ApiDoc::openapi()))
         .layer(CorsLayer::permissive());
+    // интерфейс: в release файлы внутри бинарника — «Обновить» подменяет только его; в debug — те же файлы с диска (править без пересборки)
+    let router = if cfg!(debug_assertions) {
+        router.fallback_service(ServeDir::new("public"))
+    } else {
+        router.fallback(assets::serve)
+    };
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
         .await

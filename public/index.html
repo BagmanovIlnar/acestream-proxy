@@ -14,6 +14,7 @@
       <button data-tab="channels-tab" class="active">Каналы <span class="n" id="n-channels">0</span></button>
       <button data-tab="streams-tab">Трансляции <span class="n" id="n-streams">0</span></button>
       <button data-tab="clients-tab">Клиенты <span class="n" id="n-clients">0</span></button>
+      <button data-tab="update-tab">Обновление</button>
     </div></nav>
     <app-header></app-header>
   </aside>
@@ -21,8 +22,10 @@
     <channels-tab></channels-tab>
     <streams-tab hidden></streams-tab>
     <clients-tab hidden></clients-tab>
+    <update-tab hidden></update-tab>
   </main>
 </div>
+<div id="upd" class="upd" hidden><div class="t"></div><button id="upd-go2" class="go">Обновить</button><button id="upd-x" class="x" title="Скрыть">✕</button></div>
 <player-overlay></player-overlay>
 <script src="js/vendor/hls.min.js"></script>
 <script type="module" src="js/app.js"></script>

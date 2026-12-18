@@ -3,6 +3,7 @@ import './channels.js';
 import './streams.js';
 import './clients.js';
 import './player.js';
+import './update.js';
 import { startPolling } from './api.js';
 
 // табы

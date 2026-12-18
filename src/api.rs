@@ -1,8 +1,8 @@
 use crate::state::{App, Stream};
 use crate::transcode;
-use crate::util::{fnv64, truncate};
+use crate::util::{chain, fnv64, truncate};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -415,6 +415,166 @@ pub async fn rebuild_channels(State(app): State<Arc<App>>) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
+// ---------- обновление программы из браузера: последний релиз GitHub (CI собирает статический бинарник на каждый push в main) ----------
+
+const UPDATE_URL: &str = "https://github.com/BagmanovIlnar/acestream-proxy";
+const UPDATE_ASSET: &str = "acestream-proxy-x86_64-unknown-linux-musl"; // единственная архитектура, под которую CI собирает бинарник
+
+fn version_json() -> serde_json::Value {
+    serde_json::json!({ "built": env!("BUILD_TIME").parse::<u64>().unwrap_or(0), "sha": env!("BUILD_SHA"), "url": UPDATE_URL, "asset": UPDATE_ASSET })
+}
+
+async fn version() -> Json<serde_json::Value> {
+    Json(version_json())
+}
+
+// owner/repo из ссылки на GitHub-репозиторий
+fn gh_repo(url: &str) -> Option<(String, String)> {
+    let rest = url.trim().trim_end_matches('/').trim_end_matches(".git").strip_prefix("https://github.com/")?;
+    let mut it = rest.split('/');
+    Some((it.next()?.to_string(), it.next()?.to_string()))
+}
+
+// последний релиз; ошибка GitHub → 502 с текстом (в интерфейсе видна причина)
+async fn latest_release() -> Result<serde_json::Value, ApiError> {
+    let Some((o, r)) = gh_repo(UPDATE_URL) else {
+        return Err(e(StatusCode::BAD_REQUEST, format!("не понял ссылку репозитория: {UPDATE_URL}")));
+    };
+    let res = reqwest::Client::new()
+        .get(format!("https://api.github.com/repos/{o}/{r}/releases/latest"))
+        .header(header::USER_AGENT, "acestream-proxy")
+        .send()
+        .await
+        .map_err(|err| e(StatusCode::BAD_GATEWAY, format!("GitHub недоступен: {}", chain(&err))))?;
+    let st = res.status();
+    if !st.is_success() {
+        let t: String = res.text().await.unwrap_or_default().chars().take(300).collect();
+        return Err(e(StatusCode::BAD_GATEWAY, format!("GitHub {st}: {t}")));
+    }
+    Ok(res.json().await.unwrap_or_default())
+}
+
+async fn update_check() -> Result<Json<serde_json::Value>, ApiError> {
+    let j = latest_release().await?;
+    Ok(Json(serde_json::json!({ "version": version_json(), "release": {
+        "tag": j["tag_name"], "name": j["name"], "published_at": j["published_at"], "page": j["html_url"] } })))
+}
+
+// Скачивает бинарник последнего релиза, сверяет sha256, подменяет свой файл и через полторы секунды выходит — рестарт-политика контейнера поднимает новую версию.
+// Входа у сервиса нет, поэтому чужим страницам (Origin ≠ адрес сервиса) обновление недоступно: перезапуск обрывает все трансляции.
+async fn update_apply(headers: HeaderMap) -> Response {
+    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+    let own = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()).is_none_or(|o| {
+        o.trim_start_matches("https://").trim_start_matches("http://") == host
+    });
+    if !own {
+        return e(StatusCode::FORBIDDEN, "обновлять можно только со страницы сервиса").into_response();
+    }
+    let j = match latest_release().await {
+        Ok(j) => j,
+        Err(err) => return err.into_response(),
+    };
+    let (sha, tag) = (env!("BUILD_SHA"), j["tag_name"].as_str().unwrap_or(""));
+    if !sha.is_empty() && !tag.is_empty() && sha.starts_with(tag) {
+        return e(StatusCode::CONFLICT, "установлена актуальная версия").into_response();
+    }
+    let asset = |name: &str| j["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == name)).map(|x| (x["browser_download_url"].as_str().unwrap_or("").to_string(), x["size"].as_u64().unwrap_or(0)));
+    let Some((bin_url, bin_size)) = asset(UPDATE_ASSET) else {
+        return (StatusCode::BAD_GATEWAY, format!("в последнем релизе нет {UPDATE_ASSET}")).into_response();
+    };
+    let Some((sum_url, _)) = asset(&format!("{UPDATE_ASSET}.sha256")) else {
+        return (StatusCode::BAD_GATEWAY, format!("в последнем релизе нет {UPDATE_ASSET}.sha256")).into_response();
+    };
+    let client = reqwest::Client::new();
+    let get = |u: &str| client.get(u).header(header::USER_AGENT, "acestream-proxy").timeout(std::time::Duration::from_secs(600)).send();
+    let bin = match get(&bin_url).await {
+        Ok(r) if r.status().is_success() => r.bytes().await.unwrap_or_default(),
+        Ok(r) => return (StatusCode::BAD_GATEWAY, format!("файл {UPDATE_ASSET}: GitHub {}", r.status())).into_response(),
+        Err(err) => return (StatusCode::BAD_GATEWAY, format!("файл {UPDATE_ASSET}: {}", chain(&err))).into_response(),
+    };
+    if bin.len() as u64 != bin_size {
+        return (StatusCode::BAD_GATEWAY, format!("файл {UPDATE_ASSET}: скачалось {} байт вместо {bin_size}", bin.len())).into_response();
+    }
+    let want = match get(&sum_url).await {
+        Ok(r) if r.status().is_success() => r.text().await.unwrap_or_default(),
+        _ => return (StatusCode::BAD_GATEWAY, "не получил sha256").into_response(),
+    };
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(err) => return (StatusCode::INTERNAL_SERVER_ERROR, format!("путь к своему бинарнику: {err}")).into_response(),
+    };
+    if let Err(err) = install(bin.to_vec(), &want, &exe) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, err).into_response();
+    }
+    tracing::info!("update: установлен релиз {tag} ({bin_size} байт) — перезапуск");
+    tokio::spawn(async {
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        std::process::exit(0);
+    });
+    Json(serde_json::json!({ "ok": true, "tag": tag })).into_response()
+}
+
+// пишет <бинарник>.new, проверяет sha256 (файл вида «<hex>  <имя>»), переименовывает поверх работающего файла
+fn install(bin: Vec<u8>, sha256_line: &str, exe: &std::path::Path) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let sum: String = Sha256::digest(&bin).iter().map(|b| format!("{b:02x}")).collect();
+    let want = sha256_line.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+    if want != sum {
+        return Err(format!("sha256 не совпал: ожидался {want}, получен {sum}"));
+    }
+    let tmp = exe.with_extension("new");
+    std::fs::write(&tmp, &bin).map_err(|err| format!("запись {}: {err}", tmp.display()))?;
+    let mut p = std::fs::metadata(&tmp).map_err(|err| err.to_string())?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        p.set_mode(0o755);
+    }
+    std::fs::set_permissions(&tmp, p).map_err(|err| err.to_string())?;
+    std::fs::rename(&tmp, exe).map_err(|err| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("заменить {}: {err}", exe.display())
+    })
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    #[test]
+    fn gh_repo_parses_owner_and_repo() {
+        let (o, r) = gh_repo(UPDATE_URL).unwrap();
+        assert_eq!((o.as_str(), r.as_str()), ("BagmanovIlnar", "acestream-proxy"));
+        assert_eq!(gh_repo(" https://github.com/a/b.git/ "), Some(("a".into(), "b".into())));
+        assert_eq!(gh_repo("https://gitlab.com/a/b"), None);
+        assert_eq!(gh_repo("https://github.com/a"), None);
+    }
+
+    #[test]
+    fn install_replaces_binary_only_with_matching_sha256() {
+        use sha2::{Digest, Sha256};
+        let dir = std::env::temp_dir().join(format!("acestream-proxy-install-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("acestream-proxy");
+        std::fs::write(&exe, b"old").unwrap();
+        let bin = b"new binary".to_vec();
+        let sum: String = Sha256::digest(&bin).iter().map(|b| format!("{b:02x}")).collect();
+        let line = format!("{sum}  acestream-proxy-x86_64-unknown-linux-musl\n");
+        assert!(install(bin.clone(), "0000  x", &exe).is_err());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old", "при неверной сумме файл не тронут");
+        assert!(!dir.join("acestream-proxy.new").exists());
+        install(bin.clone(), &line, &exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), bin, "переименован поверх");
+        assert!(!dir.join("acestream-proxy.new").exists(), "временный файл не остался");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 pub fn router() -> axum::Router<Arc<App>> {
     use axum::routing::{get, post};
     axum::Router::new()
@@ -427,4 +587,7 @@ pub fn router() -> axum::Router<Arc<App>> {
         .route("/channels/categories", get(list_categories))
         .route("/channels/rebuild", post(rebuild_channels))
         .route("/search", get(search))
+        .route("/version", get(version))
+        .route("/update/check", get(update_check))
+        .route("/update/apply", post(update_apply))
 }

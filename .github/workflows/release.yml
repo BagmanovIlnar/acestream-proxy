@@ -1,0 +1,29 @@
+# Релиз на каждый push в main: статический бинарник (musl) + sha256.
+# Его ставит кнопка «Обновить» в веб-интерфейсе (вкладка «Обновление» → GET/POST /api/update/*),
+# тег релиза = короткий sha коммита — по нему приложение понимает, что уже обновлено.
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      T: x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+      - run: rustup target add $T
+      - run: cargo build --release --target $T # GITHUB_SHA есть в окружении шагов: build.rs кладёт коммит в бинарник (BUILD_SHA)
+      - id: s
+        run: |
+          echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "subj=$(git log -1 --pretty=%s | cut -c1-80)" >> "$GITHUB_OUTPUT"
+      - run: cd target/$T/release && cp acestream-proxy acestream-proxy-$T && sha256sum acestream-proxy-$T > acestream-proxy-$T.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.s.outputs.short }}
+          name: ${{ steps.s.outputs.subj }}
+          files: target/${{ env.T }}/release/acestream-proxy-${{ env.T }}*

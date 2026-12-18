@@ -8,7 +8,7 @@ export const fmtDur = s => s < 60 ? `${s}с` : s < 3600 ? `${s / 60 | 0}м ${s %
 
 export async function api(path, opts) {
   const r = await fetch(BASE + path, opts);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  if (!r.ok) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || r.status), { status: r.status }); // status — код ответа (вкладка «Обновление» различает 409)
   return r.status === 204 ? null : r.json();
 }
 

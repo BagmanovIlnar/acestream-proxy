@@ -27,3 +27,20 @@ nav .n { font-size: 11px; line-height: 1; background: #2a2a2a; color: #aaa; padd
 nav button.active .n { background: rgba(255, 255, 255, .22); color: #fff; }
 app-header { margin-top: auto; } /* состояние движка — внизу сайдбара */
 main { flex: 1; min-width: 0; padding: 20px 24px; }
+
+/* «Обновление»: уведомление о новой версии — справа вверху (на узком экране — снизу); сама вкладка — js/update.js */
+.upd {
+  position: fixed; top: 12px; right: 12px; z-index: 150; max-width: min(460px, calc(100vw - 24px));
+  background: #1b1b1b; border: 1px solid var(--accent); border-radius: 10px; padding: 10px 12px; font-size: 13px;
+  display: flex; gap: 10px; align-items: center; box-shadow: 0 10px 30px #000a;
+}
+.upd[hidden] { display: none; }
+.upd .t { flex: 1; min-width: 0; }
+.upd a { color: var(--accent); }
+.upd small { display: block; color: var(--dim); font-size: 12px; }
+.upd button { font: inherit; cursor: pointer; border-radius: 6px; }
+.upd .go { border: 0; background: var(--accent); color: #fff; padding: 5px 12px; }
+.upd .go:hover { background: var(--accent2); }
+.upd .x { border: 0; background: none; color: var(--dim); font-size: 18px; line-height: 1; padding: 0 4px; }
+.upd .x:hover { color: var(--text); }
+@media (max-width: 760px) { .upd { top: auto; bottom: 12px; left: 12px; } }
