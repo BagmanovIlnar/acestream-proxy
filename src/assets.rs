@@ -30,11 +30,17 @@ pub async fn serve(uri: axum::http::Uri) -> axum::response::Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
     match ASSETS.iter().find(|a| a.0 == path) {
-        Some((p, body)) => (
-            [(header::CONTENT_TYPE, mime(p)), (header::CACHE_CONTROL, "no-cache")],
-            *body,
-        )
-            .into_response(),
+        Some((p, body)) => {
+            // Clear-Site-Data на самой странице: браузеры, открывавшие старые сборки, держат в кэше их скрипты (раздавались без запрета кэширования) —
+            // с новым index.html получали бы новый каркас со старыми модулями (пустые вкладки). Один заголовок — и всё перечитывается без жёсткой перезагрузки
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(header::CONTENT_TYPE, mime(p).parse().unwrap());
+            headers.insert(header::CACHE_CONTROL, "no-cache".parse().unwrap());
+            if *p == "index.html" {
+                headers.insert(axum::http::HeaderName::from_static("clear-site-data"), "\"cache\"".parse().unwrap()); // только cache: storage/cookies разлогинили бы
+            }
+            (headers, *body).into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
@@ -64,5 +70,16 @@ mod tests {
         assert_eq!(files, listed, "новый файл в public/ — добавь в ASSETS");
         assert_eq!(mime("a.html"), "text/html; charset=utf-8");
         assert_eq!(mime("x/y.js"), "text/javascript; charset=utf-8");
+    }
+
+    // страница велит браузеру забыть кэш интерфейса; скриптам такой приказ не нужен (они уже no-cache)
+    #[test]
+    fn index_page_clears_browser_cache() {
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let page = rt.block_on(serve("/".parse().unwrap()));
+        assert_eq!(page.headers()["clear-site-data"], "\"cache\"");
+        let js = rt.block_on(serve("/js/app.js".parse().unwrap()));
+        assert!(js.headers().get("clear-site-data").is_none());
+        assert_eq!(js.headers()["cache-control"], "no-cache");
     }
 }
